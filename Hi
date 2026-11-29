@@ -1,0 +1,2668 @@
+local LunaRepo = "https://raw.githubusercontent.com/Nebula-Softworks/Luna-Interface-Suite/main/"
+local Library = loadstring(game:HttpGet(LunaRepo .. "source.lua"))()
+
+-- Services
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local Workspace = game:GetService("Workspace")
+local UserInputService = game:GetService("UserInputService")
+local CoreGui = game:GetService("CoreGui")
+local SoundService = game:GetService("SoundService")
+local Teams = game:GetService("Teams")
+local HttpService = game:GetService("HttpService")
+
+local LocalPlayer = Players.LocalPlayer
+local Mouse = LocalPlayer:GetMouse()
+
+local OWNER_ID = 3865313123
+local IS_OWNER = (LocalPlayer.UserId == OWNER_ID)
+local ALL_UP_INFO_FILE = "ROXO_HUB_Obsidian_AllUpInfo.json"
+
+local MAX_LIMITED_RANGE = 600 -- Used only when IgnoreFarRange600m is enabled
+
+local ESPColors = {
+	Red = Color3.fromRGB(255, 80, 80),
+	Green = Color3.fromRGB(80, 255, 120),
+	Blue = Color3.fromRGB(80, 150, 255),
+	Yellow = Color3.fromRGB(255, 220, 80),
+	Cyan = Color3.fromRGB(80, 235, 255),
+	Purple = Color3.fromRGB(175, 95, 255),
+	Pink = Color3.fromRGB(255, 110, 195),
+	White = Color3.fromRGB(255, 255, 255)
+}
+
+local ColorChoices = { "Red", "Green", "Blue", "Yellow", "Cyan", "Purple", "Pink", "White", "Rainbow" }
+local TeamFilterChoices = { "All", "Enemies Only", "Blue", "Red", "Green" }
+local HitboxPartChoices = { "HumanoidRootPart", "Head", "UpperTorso", "Torso" }
+
+local SWORD_UNSHEATH_ID = "rbxassetid://12222225"
+local SWORD_SLASH_ID = "rbxassetid://12222216"
+local SWORD_LUNGE_ID = "rbxassetid://12222208"
+
+local UISoundPresets = {
+	Sword = {
+		OpenId = SWORD_UNSHEATH_ID,
+		CloseId = SWORD_SLASH_ID,
+		ClickId = SWORD_LUNGE_ID,
+		OpenPitch = 1.0,
+		ClosePitch = 1.0,
+		ClickPitch = 1.0
+	},
+	Pop = { Id = "rbxassetid://6895079853", OpenPitch = 1.05, ClosePitch = 0.85, ClickPitch = 1.25 },
+	Snap = { Id = "rbxassetid://9119707425", OpenPitch = 1.0, ClosePitch = 0.8, ClickPitch = 1.15 },
+	Tick = { Id = "rbxassetid://6895079853", OpenPitch = 1.2, ClosePitch = 0.9, ClickPitch = 1.4 },
+	Soft = { Id = "rbxassetid://9119707425", OpenPitch = 0.88, ClosePitch = 0.72, ClickPitch = 0.95 },
+	Retro = { Id = "rbxassetid://12221967", OpenPitch = 1.1, ClosePitch = 0.85, ClickPitch = 1.25 }
+}
+
+local UISoundChoices = { "Sword", "Pop", "Snap", "Tick", "Soft", "Retro", "Custom" }
+
+local Settings = {
+	SilentAimEnabled = false,
+	SilentAimMissChanceEnabled = false,
+	SilentAimMissChance = 15,
+	SilentThrowEnabled = false,
+	AimbotEnabled = false,
+	HitboxEnabled = false,
+	HitboxSize = 8,
+	HitboxTransparency = 0.7,
+	HitboxPart = "HumanoidRootPart",
+	IgnoreFarRange600m = false, -- false = all range; true = ignore 600+
+	TeamCheck = false,
+	TeamFilter = "All", -- "All", "Enemies Only", "Blue", "Red", "Green"
+	DoNotTarget = {}, -- [player.Name] = true (ignored by Silent Aim, Aimbot, Hitbox & ESP)
+	WallCheck = true,
+	FOVEnabled = false,
+	HideFOV = false,
+	FOVRadius = 180,
+	FOVColor = "White",
+	AimPart = "Head",
+	Smoothness = 0.2,
+	ESPBox = false,
+	ESPTracer = false,
+	ESPDistance = false,
+	ESPName = false,
+	ESPColor = "Red",
+	BoomboxId = "",
+	BoomboxLoop = true,
+	BoomboxVolume = 0.7,
+	HubAccentColor = "Red",
+	HubBackgroundColor = "Default",
+	HubPolishEnabled = false,
+	UISoundsEnabled = true,
+	UISoundStyle = "Sword",
+	UICustomSoundId = "",
+	UISoundVolume = 0.45
+}
+
+-- ==========================================
+-- AUTO-SAVE DATA + LIVE CURRENT EXECUTOR
+-- ==========================================
+local InfoMemoryFallback = {
+	Locked = false,
+	UniqueUsers = {},
+	ExecutorProfiles = {},
+	BlacklistedUsers = {},
+	UserVotes = {},
+	UserExecutions = {},
+	Comments = {}
+}
+
+local LiveCurrentExecutors = {}
+
+local function CreateDefaultInfoData()
+	return {
+		Locked = false,
+		UniqueUsers = {},
+		ExecutorProfiles = {},
+		BlacklistedUsers = {},
+		UserVotes = {},
+		UserExecutions = {},
+		Comments = {}
+	}
+end
+
+local function LoadAllUpInfoData()
+	local data = CreateDefaultInfoData()
+
+	if typeof(isfile) == "function" and typeof(readfile) == "function" then
+		local existsOk, exists = pcall(isfile, ALL_UP_INFO_FILE)
+		if existsOk and exists then
+			local readOk, raw = pcall(readfile, ALL_UP_INFO_FILE)
+			if readOk and type(raw) == "string" and #raw > 0 then
+				local decodeOk, decoded = pcall(function()
+					return HttpService:JSONDecode(raw)
+				end)
+				if decodeOk and type(decoded) == "table" then
+					data.Locked = (decoded.Locked == true)
+
+					if type(decoded.UniqueUsers) == "table" then
+						for k, v in pairs(decoded.UniqueUsers) do
+							if v == true then
+								data.UniqueUsers[tostring(k)] = true
+							end
+						end
+					end
+
+					if type(decoded.ExecutorProfiles) == "table" then
+						for k, prof in pairs(decoded.ExecutorProfiles) do
+							if type(prof) == "table" then
+								local key = tostring(k)
+								data.ExecutorProfiles[key] = {
+									DisplayName = tostring(prof.DisplayName or "Player"),
+									Username = tostring(prof.Username or "Unknown"),
+									UserId = tonumber(prof.UserId) or tonumber(key) or 0,
+									Runs = tonumber(prof.Runs) or 1
+								}
+							end
+						end
+					end
+
+					if type(decoded.BlacklistedUsers) == "table" then
+						for k, v in pairs(decoded.BlacklistedUsers) do
+							if v == true then
+								data.BlacklistedUsers[tostring(k)] = true
+							end
+						end
+					end
+
+					if type(decoded.UserVotes) == "table" then
+						for k, v in pairs(decoded.UserVotes) do
+							if v == "like" or v == "dislike" then
+								data.UserVotes[tostring(k)] = v
+							end
+						end
+					end
+
+					if type(decoded.UserExecutions) == "table" then
+						for k, v in pairs(decoded.UserExecutions) do
+							if type(v) == "number" then
+								data.UserExecutions[tostring(k)] = v
+							end
+						end
+					end
+
+					if type(decoded.Comments) == "table" then
+						for _, item in ipairs(decoded.Comments) do
+							if type(item) == "table" and type(item.Text) == "string" and #item.Text > 0 then
+								table.insert(data.Comments, {
+									DisplayName = tostring(item.DisplayName or "Player"),
+									Username = tostring(item.Username or "Unknown"),
+									UserId = tonumber(item.UserId) or 0,
+									Text = item.Text
+								})
+							end
+						end
+					end
+
+					return data
+				end
+			end
+		end
+	end
+
+	data.Locked = InfoMemoryFallback.Locked
+	for k, v in pairs(InfoMemoryFallback.UniqueUsers) do data.UniqueUsers[k] = v end
+	for k, prof in pairs(InfoMemoryFallback.ExecutorProfiles) do
+		data.ExecutorProfiles[k] = {
+			DisplayName = prof.DisplayName,
+			Username = prof.Username,
+			UserId = prof.UserId,
+			Runs = prof.Runs
+		}
+	end
+	for k, v in pairs(InfoMemoryFallback.BlacklistedUsers) do data.BlacklistedUsers[k] = v end
+	for k, v in pairs(InfoMemoryFallback.UserVotes) do data.UserVotes[k] = v end
+	for k, v in pairs(InfoMemoryFallback.UserExecutions) do data.UserExecutions[k] = v end
+	for _, c in ipairs(InfoMemoryFallback.Comments) do
+		table.insert(data.Comments, {
+			DisplayName = c.DisplayName,
+			Username = c.Username,
+			UserId = c.UserId,
+			Text = c.Text
+		})
+	end
+	return data
+end
+
+local function SaveAllUpInfoData(data)
+	local copiedProfiles = {}
+	for k, prof in pairs(data.ExecutorProfiles or {}) do
+		copiedProfiles[tostring(k)] = {
+			DisplayName = prof.DisplayName,
+			Username = prof.Username,
+			UserId = prof.UserId,
+			Runs = prof.Runs
+		}
+	end
+
+	local copiedComments = {}
+	for _, c in ipairs(data.Comments or {}) do
+		table.insert(copiedComments, {
+			DisplayName = c.DisplayName,
+			Username = c.Username,
+			UserId = c.UserId,
+			Text = c.Text
+		})
+	end
+
+	InfoMemoryFallback = {
+		Locked = data.Locked,
+		UniqueUsers = table.clone(data.UniqueUsers),
+		ExecutorProfiles = copiedProfiles,
+		BlacklistedUsers = table.clone(data.BlacklistedUsers),
+		UserVotes = table.clone(data.UserVotes),
+		UserExecutions = table.clone(data.UserExecutions),
+		Comments = copiedComments
+	}
+
+	if typeof(writefile) == "function" then
+		local encodeOk, encoded = pcall(function()
+			return HttpService:JSONEncode({
+				Locked = data.Locked,
+				UniqueUsers = data.UniqueUsers,
+				ExecutorProfiles = copiedProfiles,
+				BlacklistedUsers = data.BlacklistedUsers,
+				UserVotes = data.UserVotes,
+				UserExecutions = data.UserExecutions,
+				Comments = copiedComments
+			})
+		end)
+		if encodeOk and type(encoded) == "string" then
+			pcall(writefile, ALL_UP_INFO_FILE, encoded)
+		end
+	end
+end
+
+local AllUpInfoData = LoadAllUpInfoData()
+local MyUserKey = tostring(LocalPlayer.UserId)
+
+if not AllUpInfoData.UniqueUsers[MyUserKey] then
+	AllUpInfoData.UniqueUsers[MyUserKey] = true
+end
+AllUpInfoData.UserExecutions[MyUserKey] = (AllUpInfoData.UserExecutions[MyUserKey] or 0) + 1
+
+local existingProfile = AllUpInfoData.ExecutorProfiles[MyUserKey]
+AllUpInfoData.ExecutorProfiles[MyUserKey] = {
+	DisplayName = LocalPlayer.DisplayName,
+	Username = LocalPlayer.Name,
+	UserId = LocalPlayer.UserId,
+	Runs = AllUpInfoData.UserExecutions[MyUserKey] or (existingProfile and existingProfile.Runs) or 1
+}
+SaveAllUpInfoData(AllUpInfoData)
+
+local function SyncCurrentExecutors()
+	table.clear(LiveCurrentExecutors)
+	for _, plr in ipairs(Players:GetPlayers()) do
+		LiveCurrentExecutors[tostring(plr.UserId)] = true
+	end
+	LiveCurrentExecutors[MyUserKey] = true
+end
+
+SyncCurrentExecutors()
+
+local function IsUserBlacklisted(userId)
+	if tonumber(userId) == OWNER_ID then
+		return false
+	end
+	return AllUpInfoData.BlacklistedUsers[tostring(userId)] == true
+end
+
+local function GetSavedExecutionCount()
+	local count = 0
+	for _, flag in pairs(AllUpInfoData.UniqueUsers) do
+		if flag == true then
+			count += 1
+		end
+	end
+	return count
+end
+
+local function GetCurrentExecutorCount()
+	local count = 0
+	for _, active in pairs(LiveCurrentExecutors) do
+		if active == true then
+			count += 1
+		end
+	end
+	return math.max(1, count)
+end
+
+local function GetVoteCounts()
+	local likes = 0
+	local dislikes = 0
+	for _, vote in pairs(AllUpInfoData.UserVotes) do
+		if vote == "like" then
+			likes += 1
+		elseif vote == "dislike" then
+			dislikes += 1
+		end
+	end
+	return likes, dislikes
+end
+
+local function CanUseScriptFeatures()
+	if IS_OWNER then
+		return true
+	end
+	if IsUserBlacklisted(LocalPlayer.UserId) then
+		return false
+	end
+	if AllUpInfoData.Locked then
+		return false
+	end
+	return true
+end
+
+local ScriptFeaturesActive = CanUseScriptFeatures()
+
+local ESPObjects = {}
+local CachedRandomParts = setmetatable({}, { __mode = "k" })
+local OriginalHitboxParts = setmetatable({}, { __mode = "k" })
+local NearestEnemyPart = nil
+local LastTargetScan = 0
+local LastHubRainbowUpdate = 0
+local LastHubGuiSearch = 0
+local LastESPUpdate = 0
+local LastHitboxUpdate = 0
+local DefaultBackgroundColor = nil
+local FOVCircle = nil
+local CachedCamera = Workspace.CurrentCamera
+local CachedHubGui = nil
+local MissChanceSlider = nil
+local DoNotTargetDropdown = nil
+local DoNotTargetSearchText = ""
+local AppliedPolishEffects = {}
+local HookedButtons = setmetatable({}, { __mode = "k" })
+local LastHubVisibleState = nil
+
+local LockHubGui = nil
+local LockHubMessageLabel = nil
+local LockHubSubLabel = nil
+
+local VisibilityRayParams = RaycastParams.new()
+VisibilityRayParams.FilterType = Enum.RaycastFilterType.Exclude
+VisibilityRayParams.IgnoreWater = true
+
+local BoomboxSound = Instance.new("Sound")
+BoomboxSound.Name = "LunaBoomboxSound"
+BoomboxSound.Looped = Settings.BoomboxLoop
+BoomboxSound.Volume = Settings.BoomboxVolume
+BoomboxSound.Parent = Workspace
+
+local UISoundFolder = Instance.new("Folder")
+UISoundFolder.Name = "LunaUISounds"
+UISoundFolder.Parent = SoundService
+
+local function MakeUISound(name, soundId, volume, pitch)
+	local s = Instance.new("Sound")
+	s.Name = name
+	s.SoundId = soundId
+	s.Volume = volume or 0.45
+	s.PlaybackSpeed = pitch or 1
+	s.Parent = UISoundFolder
+	return s
+end
+
+local OpenHubSound = MakeUISound("OpenHubSound", SWORD_UNSHEATH_ID, 0.5, 1.0)
+local CloseHubSound = MakeUISound("CloseHubSound", SWORD_SLASH_ID, 0.45, 1.0)
+local ClickButtonSound = MakeUISound("ClickButtonSound", SWORD_LUNGE_ID, 0.35, 1.0)
+
+local function NormalizeSoundId(rawId)
+	local cleaned = tostring(rawId or ""):gsub("%s+", "")
+	local digits = cleaned:match("%d+")
+	if not digits then
+		return nil
+	end
+	return "rbxassetid://" .. digits
+end
+
+local function ApplyUISoundStyle()
+	local preset = UISoundPresets[Settings.UISoundStyle] or UISoundPresets.Sword
+	local openId = preset.OpenId or preset.Id
+	local closeId = preset.CloseId or preset.Id
+	local clickId = preset.ClickId or preset.Id
+	local openPitch = preset.OpenPitch or 1.0
+	local closePitch = preset.ClosePitch or 1.0
+	local clickPitch = preset.ClickPitch or 1.0
+
+	if Settings.UISoundStyle == "Custom" then
+		local customId = NormalizeSoundId(Settings.UICustomSoundId)
+		if customId then
+			openId = customId
+			closeId = customId
+			clickId = customId
+		end
+	end
+
+	local vol = math.clamp(tonumber(Settings.UISoundVolume) or 0.45, 0, 2)
+
+	pcall(function()
+		OpenHubSound.SoundId = openId
+		OpenHubSound.PlaybackSpeed = openPitch
+		OpenHubSound.Volume = math.clamp(vol * 1.1, 0, 2)
+
+		CloseHubSound.SoundId = closeId
+		CloseHubSound.PlaybackSpeed = closePitch
+		CloseHubSound.Volume = math.clamp(vol * 0.95, 0, 2)
+
+		ClickButtonSound.SoundId = clickId
+		ClickButtonSound.PlaybackSpeed = clickPitch
+		ClickButtonSound.Volume = math.clamp(vol * 0.8, 0, 2)
+	end)
+end
+
+ApplyUISoundStyle()
+
+local function PlayUISound(soundObj)
+	if not Settings.UISoundsEnabled or not soundObj then return end
+	pcall(function()
+		soundObj.TimePosition = 0
+		soundObj:Play()
+	end)
+end
+
+local function HasDrawing()
+	return typeof(Drawing) == "table" and typeof(Drawing.new) == "function"
+end
+
+local function IsSameTeam(player)
+	if not player or player == LocalPlayer then
+		return false
+	end
+	if LocalPlayer.Team and player.Team then
+		return LocalPlayer.Team == player.Team
+	end
+	return false
+end
+
+local function MatchesTeamFilter(player)
+	if not player or player == LocalPlayer then
+		return false
+	end
+	if Settings.TeamCheck and IsSameTeam(player) then
+		return false
+	end
+
+	local filter = Settings.TeamFilter
+	if not filter or filter == "All" then
+		return true
+	end
+	if filter == "Enemies Only" then
+		if LocalPlayer.Team and player.Team then
+			return LocalPlayer.Team ~= player.Team
+		end
+		return true
+	end
+
+	local targetTeam = Teams:FindFirstChild(filter)
+	if not targetTeam then
+		return false
+	end
+	return player.Team == targetTeam
+end
+
+local function IsBeyondRangeLimit(worldPos, myRoot)
+	if not Settings.IgnoreFarRange600m then
+		return false
+	end
+	if not myRoot or not worldPos then
+		return false
+	end
+	return (worldPos - myRoot.Position).Magnitude > MAX_LIMITED_RANGE
+end
+
+local function ResolveColorMode(modeName, fallbackColor, saturation, value)
+	if modeName == "Rainbow" then
+		local hue = (os.clock() * 0.25) % 1
+		return Color3.fromHSV(hue, saturation or 0.85, value or 1)
+	end
+	return ESPColors[modeName] or fallbackColor
+end
+
+local function GetSelectedESPColor()
+	return ResolveColorMode(Settings.ESPColor, ESPColors.Red, 0.85, 1)
+end
+
+local function GetSelectedFOVColor()
+	return ResolveColorMode(Settings.FOVColor, Color3.fromRGB(255, 255, 255), 0.85, 1)
+end
+
+local function GetDarkBackgroundColor(colorName)
+	if colorName == "Default" then
+		return DefaultBackgroundColor
+	end
+	if colorName == "Rainbow" then
+		local hue = (os.clock() * 0.15) % 1
+		return Color3.fromHSV(hue, 0.65, 0.14)
+	end
+	local base = ESPColors[colorName]
+	if not base then
+		return DefaultBackgroundColor
+	end
+	local h, s = base:ToHSV()
+	return Color3.fromHSV(h, math.clamp(s * 0.7, 0, 1), 0.14)
+end
+
+local function ApplyHubColors()
+	if not Library then return end
+	local accent = (Settings.HubAccentColor == "Rainbow")
+		and Color3.fromHSV((os.clock() * 0.25) % 1, 0.85, 1)
+		or ESPColors[Settings.HubAccentColor]
+	local bgColor = GetDarkBackgroundColor(Settings.HubBackgroundColor)
+
+	pcall(function()
+		if Library.Scheme then
+			if DefaultBackgroundColor == nil and Library.Scheme.BackgroundColor then
+				DefaultBackgroundColor = Library.Scheme.BackgroundColor
+			end
+			if accent then
+				Library.Scheme.AccentColor = accent
+			end
+			if bgColor then
+				Library.Scheme.BackgroundColor = bgColor
+			end
+			if Library.UpdateColorsUsingRegistry then
+				Library:UpdateColorsUsingRegistry()
+			end
+		end
+	end)
+end
+
+local function BindButtonClickSounds(gui)
+	if not gui then return end
+	local function hookObj(obj)
+		if obj:IsA("GuiButton") and not HookedButtons[obj] then
+			HookedButtons[obj] = true
+			obj.MouseButton1Click:Connect(function()
+				PlayUISound(ClickButtonSound)
+			end)
+		end
+	end
+
+	for _, desc in ipairs(gui:GetDescendants()) do
+		hookObj(desc)
+	end
+	gui.DescendantAdded:Connect(hookObj)
+end
+
+local function GetHubRootGui(forceRefresh)
+	if CachedHubGui and CachedHubGui.Parent and not forceRefresh then
+		return CachedHubGui
+	end
+
+	local now = os.clock()
+	if not forceRefresh and (now - LastHubGuiSearch) < 2.0 then
+		return nil
+	end
+	LastHubGuiSearch = now
+
+	local roots = {}
+	pcall(function()
+		if gethui then
+			local hui = gethui()
+			if hui then table.insert(roots, hui) end
+		end
+	end)
+	pcall(function() table.insert(roots, CoreGui) end)
+	pcall(function()
+		if LocalPlayer and LocalPlayer:FindFirstChild("PlayerGui") then
+			table.insert(roots, LocalPlayer.PlayerGui)
+		end
+	end)
+
+	for _, root in ipairs(roots) do
+		for _, child in ipairs(root:GetChildren()) do
+			if child:IsA("ScreenGui") and child.Name ~= "RoxoDeveloperLockHub" then
+				for _, desc in ipairs(child:GetDescendants()) do
+					if (desc:IsA("TextLabel") or desc:IsA("TextButton")) and (
+						desc.Text == "Combat & ESP" or desc.Text == "Combat" or desc.Text == "UI Settings" or desc.Text == "All Up Info"
+					) then
+						CachedHubGui = child
+						BindButtonClickSounds(child)
+						return child
+					end
+				end
+			end
+		end
+	end
+	return nil
+end
+
+local function SetLunaHubVisible(visible)
+	local gui = GetHubRootGui(true)
+	if not gui then return end
+	pcall(function()
+		gui.Enabled = visible
+		for _, child in ipairs(gui:GetChildren()) do
+			if child:IsA("GuiObject") and child.AbsoluteSize.X > 180 and child.AbsoluteSize.Y > 120 then
+				child.Visible = visible
+			end
+		end
+	end)
+end
+
+-- Dedicated Lock Hub for locked or blacklisted non-owners
+local function EnsureLockHub()
+	if LockHubGui and LockHubGui.Parent then
+		return LockHubGui
+	end
+
+	local parentTarget = CoreGui
+	pcall(function()
+		if gethui then
+			local hui = gethui()
+			if hui then parentTarget = hui end
+		end
+	end)
+
+	local sg = Instance.new("ScreenGui")
+	sg.Name = "RoxoDeveloperLockHub"
+	sg.ResetOnSpawn = false
+	sg.ZIndexBehavior = Enum.ZIndexBehavior.Sibling
+	sg.Enabled = false
+	sg.Parent = parentTarget
+
+	local card = Instance.new("Frame")
+	card.Name = "LockCard"
+	card.Size = UDim2.new(0, 440, 0, 170)
+	card.Position = UDim2.new(0.5, -220, 0.5, -85)
+	card.BackgroundColor3 = Color3.fromRGB(18, 18, 22)
+	card.BorderSizePixel = 0
+	card.Parent = sg
+
+	local corner = Instance.new("UICorner")
+	corner.CornerRadius = UDim.new(0, 10)
+	corner.Parent = card
+
+	local stroke = Instance.new("UIStroke")
+	stroke.Color = Color3.fromRGB(255, 75, 75)
+	stroke.Thickness = 2
+	stroke.Parent = card
+
+	local titleLabel = Instance.new("TextLabel")
+	titleLabel.Name = "LockTitle"
+	titleLabel.Size = UDim2.new(1, -24, 0, 32)
+	titleLabel.Position = UDim2.new(0, 12, 0, 14)
+	titleLabel.BackgroundTransparency = 1
+	titleLabel.Font = Enum.Font.GothamBold
+	titleLabel.TextSize = 15
+	titleLabel.TextColor3 = Color3.fromRGB(255, 110, 110)
+	titleLabel.Text = "ROXO HUB — LOCKED"
+	titleLabel.Parent = card
+
+	local msgLabel = Instance.new("TextLabel")
+	msgLabel.Name = "LockMessage"
+	msgLabel.Size = UDim2.new(1, -24, 0, 56)
+	msgLabel.Position = UDim2.new(0, 12, 0, 48)
+	msgLabel.BackgroundTransparency = 1
+	msgLabel.Font = Enum.Font.GothamBold
+	msgLabel.TextSize = 16
+	msgLabel.TextWrapped = true
+	msgLabel.TextColor3 = Color3.fromRGB(255, 255, 255)
+	msgLabel.Text = "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER"
+	msgLabel.Parent = card
+
+	local subLabel = Instance.new("TextLabel")
+	subLabel.Name = "LockSub"
+	subLabel.Size = UDim2.new(1, -24, 0, 32)
+	subLabel.Position = UDim2.new(0, 12, 1, -42)
+	subLabel.BackgroundTransparency = 1
+	subLabel.Font = Enum.Font.Gotham
+	subLabel.TextSize = 13
+	subLabel.TextWrapped = true
+	subLabel.TextColor3 = Color3.fromRGB(180, 180, 190)
+	subLabel.Text = "Nobody can use this script until the developer unlocks it."
+	subLabel.Parent = card
+
+	LockHubGui = sg
+	LockHubMessageLabel = msgLabel
+	LockHubSubLabel = subLabel
+	return sg
+end
+
+local function SyncLockHubState()
+	local blacklisted = (not IS_OWNER) and IsUserBlacklisted(LocalPlayer.UserId)
+	local lockedForUser = (not IS_OWNER) and (AllUpInfoData.Locked == true or blacklisted)
+	local hub = EnsureLockHub()
+
+	if lockedForUser then
+		if LockHubMessageLabel then
+			LockHubMessageLabel.Text = "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER"
+		end
+		if LockHubSubLabel then
+			if blacklisted then
+				LockHubSubLabel.Text = "Your account has been blacklisted by the developer."
+			else
+				LockHubSubLabel.Text = "Nobody can use this script until the developer unlocks it."
+			end
+		end
+		hub.Enabled = true
+		SetLunaHubVisible(false)
+	else
+		hub.Enabled = false
+		SetLunaHubVisible(true)
+	end
+end
+
+local function PollHubOpenCloseState()
+	if not IS_OWNER and (AllUpInfoData.Locked or IsUserBlacklisted(LocalPlayer.UserId)) then
+		SyncLockHubState()
+		return
+	end
+
+	local gui = GetHubRootGui(false)
+	if not gui then return end
+
+	local isVisible = gui.Enabled
+	if isVisible then
+		for _, child in ipairs(gui:GetChildren()) do
+			if child:IsA("GuiObject") and child.AbsoluteSize.X > 180 and child.AbsoluteSize.Y > 120 then
+				isVisible = child.Visible
+				break
+			end
+		end
+	end
+
+	if LastHubVisibleState == nil then
+		LastHubVisibleState = isVisible
+	elseif isVisible ~= LastHubVisibleState then
+		LastHubVisibleState = isVisible
+		if isVisible then
+			PlayUISound(OpenHubSound)
+		else
+			PlayUISound(CloseHubSound)
+		end
+	end
+end
+
+local function ClearHubPolish()
+	for i = #AppliedPolishEffects, 1, -1 do
+		local entry = AppliedPolishEffects[i]
+		table.remove(AppliedPolishEffects, i)
+		pcall(function()
+			if entry.created and entry.instance and entry.instance.Parent then
+				entry.instance:Destroy()
+			elseif entry.instance and entry.instance.Parent and entry.prop and entry.oldValue ~= nil then
+				entry.instance[entry.prop] = entry.oldValue
+			end
+		end)
+	end
+end
+
+local function SetHubPolish(enabled)
+	Settings.HubPolishEnabled = enabled
+	ClearHubPolish()
+
+	if not enabled then
+		return
+	end
+
+	pcall(function()
+		local gui = GetHubRootGui(true)
+		if not gui then return end
+
+		local accent = (Library and Library.Scheme and Library.Scheme.AccentColor) or ESPColors.Red
+
+		for _, obj in ipairs(gui:GetDescendants()) do
+			if obj:IsA("Frame") or obj:IsA("ScrollingFrame") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+				local isCardOrPanel = obj.AbsoluteSize.X >= 40 and obj.AbsoluteSize.Y >= 18
+				if isCardOrPanel then
+					local existingCorner = obj:FindFirstChildOfClass("UICorner")
+					if not existingCorner then
+						local corner = Instance.new("UICorner")
+						corner.Name = "HubPolishCorner"
+						corner.CornerRadius = UDim.new(0, obj:IsA("TextButton") and 6 or 8)
+						corner.Parent = obj
+						table.insert(AppliedPolishEffects, { instance = corner, created = true })
+					else
+						table.insert(AppliedPolishEffects, {
+							instance = existingCorner,
+							prop = "CornerRadius",
+							oldValue = existingCorner.CornerRadius,
+							created = false
+						})
+						existingCorner.CornerRadius = UDim.new(0, obj:IsA("TextButton") and 6 or 8)
+					end
+
+					if obj:IsA("TextButton") and not obj:FindFirstChild("HubPolishStroke") then
+						local stroke = Instance.new("UIStroke")
+						stroke.Name = "HubPolishStroke"
+						stroke.Color = accent
+						stroke.Thickness = 1
+						stroke.Transparency = 0.55
+						stroke.ApplyStrokeMode = Enum.ApplyStrokeMode.Border
+						stroke.Parent = obj
+						table.insert(AppliedPolishEffects, { instance = stroke, created = true })
+					end
+				end
+
+				if obj:IsA("ScrollingFrame") then
+					table.insert(AppliedPolishEffects, {
+						instance = obj,
+						prop = "ScrollBarThickness",
+						oldValue = obj.ScrollBarThickness,
+						created = false
+					})
+					table.insert(AppliedPolishEffects, {
+						instance = obj,
+						prop = "ScrollBarImageColor3",
+						oldValue = obj.ScrollBarImageColor3,
+						created = false
+					})
+					obj.ScrollBarThickness = 3
+					obj.ScrollBarImageColor3 = accent
+				end
+			elseif obj:IsA("UIGradient") then
+				table.insert(AppliedPolishEffects, {
+					instance = obj,
+					prop = "Enabled",
+					oldValue = obj.Enabled,
+					created = false
+				})
+				obj.Enabled = true
+			end
+		end
+	end)
+end
+
+local function GetServerPlayerNames(searchFilter)
+	local query = tostring(searchFilter or ""):lower():gsub("^%s+", ""):gsub("%s+$", "")
+	local names = {}
+	for _, plr in ipairs(Players:GetPlayers()) do
+		if plr ~= LocalPlayer then
+			local pName = plr.Name
+			local dName = plr.DisplayName or ""
+			if query == "" or pName:lower():find(query, 1, true) or dName:lower():find(query, 1, true) then
+				table.insert(names, pName)
+			end
+		end
+	end
+	table.sort(names)
+	return names
+end
+
+local function IsIgnoredPlayer(player)
+	if not player or player == LocalPlayer then
+		return false
+	end
+	if Settings.DoNotTarget[player.Name] == true then
+		return true
+	end
+	if not MatchesTeamFilter(player) then
+		return true
+	end
+	return false
+end
+
+local function InvalidateLockedTargetIfIgnored()
+	if NearestEnemyPart and NearestEnemyPart.Parent then
+		local plr = Players:GetPlayerFromCharacter(NearestEnemyPart.Parent)
+		if plr and IsIgnoredPlayer(plr) then
+			NearestEnemyPart = nil
+		end
+	end
+end
+
+local function SetElementVisible(elem, visible)
+	if not elem then return end
+	pcall(function()
+		if typeof(elem.SetVisible) == "function" then
+			elem:SetVisible(visible)
+		elseif elem.Visible ~= nil then
+			elem.Visible = visible
+		elseif elem.Instance and elem.Instance.Visible ~= nil then
+			elem.Instance.Visible = visible
+		end
+	end)
+end
+
+local function SetDropdownOptions(dropdown, values)
+	if not dropdown then return end
+	pcall(function()
+		if typeof(dropdown.SetValues) == "function" then
+			dropdown:SetValues(values)
+		elseif typeof(dropdown.Refresh) == "function" then
+			dropdown:Refresh(values, true)
+		elseif typeof(dropdown.UpdateOptions) == "function" then
+			dropdown:UpdateOptions(values)
+		end
+	end)
+end
+
+local function SetDropdownSelected(dropdown, val)
+	if not dropdown then return end
+	pcall(function()
+		if typeof(dropdown.SetValue) == "function" then
+			dropdown:SetValue(val)
+		elseif typeof(dropdown.Set) == "function" then
+			dropdown:Set(val)
+		end
+	end)
+end
+
+local function RefreshDoNotTargetDropdown()
+	SetDropdownOptions(DoNotTargetDropdown, GetServerPlayerNames(DoNotTargetSearchText))
+	local currentSelected = {}
+	for name, isIgnored in pairs(Settings.DoNotTarget) do
+		if isIgnored then
+			currentSelected[name] = true
+		end
+	end
+	SetDropdownSelected(DoNotTargetDropdown, currentSelected)
+end
+
+local function RestoreSingleHitboxPart(part)
+	local saved = OriginalHitboxParts[part]
+	if not saved then return end
+	OriginalHitboxParts[part] = nil
+	pcall(function()
+		if part and part.Parent then
+			part.Size = saved.Size
+			part.Transparency = saved.Transparency
+			part.CanCollide = saved.CanCollide
+			part.CanQuery = saved.CanQuery
+		end
+	end)
+end
+
+local function ResetAllHitboxes()
+	for part, saved in pairs(OriginalHitboxParts) do
+		OriginalHitboxParts[part] = nil
+		pcall(function()
+			if part and part.Parent and saved then
+				part.Size = saved.Size
+				part.Transparency = saved.Transparency
+				part.CanCollide = saved.CanCollide
+				part.CanQuery = saved.CanQuery
+			end
+		end)
+	end
+end
+
+local function UpdateHitboxes()
+	if not ScriptFeaturesActive or not CanUseScriptFeatures() or not Settings.HitboxEnabled then
+		if next(OriginalHitboxParts) ~= nil then
+			ResetAllHitboxes()
+		end
+		return
+	end
+
+	local sizeVal = tonumber(Settings.HitboxSize) or 8
+	local transpVal = math.clamp(tonumber(Settings.HitboxTransparency) or 0.7, 0, 1)
+	local targetPartName = Settings.HitboxPart or "HumanoidRootPart"
+	local desiredSize = Vector3.new(sizeVal, sizeVal, sizeVal)
+	local activeParts = {}
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and not IsIgnoredPlayer(player) and player.Character then
+			local char = player.Character
+			local humanoid = char:FindFirstChildOfClass("Humanoid")
+			local part = char:FindFirstChild(targetPartName)
+			if not part or not part:IsA("BasePart") then
+				part = char:FindFirstChild("HumanoidRootPart")
+			end
+
+			if humanoid and humanoid.Health > 0 and part and part:IsA("BasePart") then
+				activeParts[part] = true
+				if not OriginalHitboxParts[part] then
+					OriginalHitboxParts[part] = {
+						Size = part.Size,
+						Transparency = part.Transparency,
+						CanCollide = part.CanCollide,
+						CanQuery = part.CanQuery
+					}
+				end
+				pcall(function()
+					if part.Size ~= desiredSize then
+						part.Size = desiredSize
+					end
+					if part.Transparency ~= transpVal then
+						part.Transparency = transpVal
+					end
+					if part.CanCollide ~= false then
+						part.CanCollide = false
+					end
+					if part.CanQuery ~= true then
+						part.CanQuery = true
+					end
+				end)
+			end
+		end
+	end
+
+	for part in pairs(OriginalHitboxParts) do
+		if not activeParts[part] then
+			RestoreSingleHitboxPart(part)
+		end
+	end
+end
+
+local function ShouldMissSilentAim()
+	if not Settings.SilentAimMissChanceEnabled or Settings.SilentAimMissChance <= 0 then
+		return false
+	end
+	if Settings.SilentAimMissChance >= 100 then
+		return true
+	end
+	return (math.random() * 100) < Settings.SilentAimMissChance
+end
+
+local function GetTargetPart(char)
+	if not char then
+		return nil
+	end
+
+	if Settings.AimPart == "Random" then
+		local cached = CachedRandomParts[char]
+		if cached and cached.Parent == char and cached:IsA("BasePart") then
+			return cached
+		end
+
+		local preferredNames = { "Head", "HumanoidRootPart", "UpperTorso", "Torso", "LowerTorso" }
+		local candidates = {}
+		for _, name in ipairs(preferredNames) do
+			local part = char:FindFirstChild(name)
+			if part and part:IsA("BasePart") then
+				table.insert(candidates, part)
+			end
+		end
+
+		if #candidates == 0 then
+			for _, obj in ipairs(char:GetChildren()) do
+				if obj:IsA("BasePart") then
+					table.insert(candidates, obj)
+				end
+			end
+		end
+
+		if #candidates > 0 then
+			local picked = candidates[math.random(1, #candidates)]
+			CachedRandomParts[char] = picked
+			return picked
+		end
+
+		return char:FindFirstChild("HumanoidRootPart")
+	end
+
+	local chosen = char:FindFirstChild(Settings.AimPart)
+	if chosen and chosen:IsA("BasePart") then
+		return chosen
+	end
+	return char:FindFirstChild("HumanoidRootPart")
+end
+
+local function GetAimScreenPoint(camera)
+	if not camera then return nil end
+	if UserInputService.MouseEnabled then
+		local ok, loc = pcall(function() return UserInputService:GetMouseLocation() end)
+		if ok and typeof(loc) == "Vector2" then return loc end
+	end
+	return Vector2.new(camera.ViewportSize.X * 0.5, camera.ViewportSize.Y * 0.5)
+end
+
+local function CreateFOVCircle()
+	if not HasDrawing() then return nil end
+	local ok, circle = pcall(function()
+		local c = Drawing.new("Circle")
+		c.Thickness = 1.5
+		c.NumSides = 64
+		c.Filled = false
+		c.Color = Color3.fromRGB(255, 255, 255)
+		c.Visible = false
+		return c
+	end)
+	return ok and circle or nil
+end
+
+local function RemoveFOVCircle()
+	if FOVCircle then
+		pcall(function()
+			if FOVCircle.Remove then FOVCircle:Remove() end
+		end)
+		FOVCircle = nil
+	end
+end
+
+FOVCircle = CreateFOVCircle()
+
+local function CreateESPVisuals(player)
+	if not HasDrawing() then return nil end
+	local color = GetSelectedESPColor()
+	local ok, visuals = pcall(function()
+		local boxOutline = Drawing.new("Square")
+		boxOutline.Thickness = 2
+		boxOutline.Filled = false
+		boxOutline.Color = Color3.fromRGB(0, 0, 0)
+		boxOutline.Visible = false
+
+		local box = Drawing.new("Square")
+		box.Thickness = 1
+		box.Filled = false
+		box.Color = color
+		box.Visible = false
+
+		local tracer = Drawing.new("Line")
+		tracer.Thickness = 1.5
+		tracer.Color = color
+		tracer.Visible = false
+
+		local distanceLabel = Drawing.new("Text")
+		distanceLabel.Size = 14
+		distanceLabel.Center = true
+		distanceLabel.Outline = true
+		distanceLabel.Color = color
+		distanceLabel.Visible = false
+
+		local nameLabel = Drawing.new("Text")
+		nameLabel.Size = 14
+		nameLabel.Center = true
+		nameLabel.Outline = true
+		nameLabel.Color = color
+		nameLabel.Visible = false
+
+		return {
+			BoxOutline = boxOutline,
+			Box = box,
+			Tracer = tracer,
+			Distance = distanceLabel,
+			Name = nameLabel
+		}
+	end)
+	return ok and visuals or nil
+end
+
+local function HideESPVisuals(visuals)
+	if not visuals then return end
+	pcall(function()
+		if visuals.BoxOutline then visuals.BoxOutline.Visible = false end
+		if visuals.Box then visuals.Box.Visible = false end
+		if visuals.Tracer then visuals.Tracer.Visible = false end
+		if visuals.Distance then visuals.Distance.Visible = false end
+		if visuals.Name then visuals.Name.Visible = false end
+	end)
+end
+
+local function RemoveESPVisuals(player)
+	local visuals = ESPObjects[player]
+	if not visuals then return end
+	ESPObjects[player] = nil
+	pcall(function()
+		for _, obj in pairs(visuals) do
+			if obj and obj.Remove then obj:Remove() end
+		end
+	end)
+end
+
+for _, plr in ipairs(Players:GetPlayers()) do
+	if plr ~= LocalPlayer then ESPObjects[plr] = CreateESPVisuals(plr) end
+end
+
+local RefreshAllUpInfoUI = function() end
+
+Players.PlayerAdded:Connect(function(plr)
+	LiveCurrentExecutors[tostring(plr.UserId)] = true
+	if plr ~= LocalPlayer then ESPObjects[plr] = CreateESPVisuals(plr) end
+	RefreshDoNotTargetDropdown()
+	RefreshAllUpInfoUI()
+end)
+
+Players.PlayerRemoving:Connect(function(plr)
+	LiveCurrentExecutors[tostring(plr.UserId)] = nil
+	RemoveESPVisuals(plr)
+	Settings.DoNotTarget[plr.Name] = nil
+	if NearestEnemyPart and NearestEnemyPart.Parent == plr.Character then
+		NearestEnemyPart = nil
+	end
+	RefreshDoNotTargetDropdown()
+	RefreshAllUpInfoUI()
+end)
+
+local function IsVisible(targetPart)
+	if not Settings.WallCheck then
+		return true
+	end
+
+	local camera = CachedCamera
+	if not camera or not targetPart or not targetPart.Parent then
+		return false
+	end
+
+	local origin = camera.CFrame.Position
+	local direction = targetPart.Position - origin
+	if direction.Magnitude <= 1e-3 then
+		return true
+	end
+
+	local filter = {}
+	if LocalPlayer.Character then
+		table.insert(filter, LocalPlayer.Character)
+	end
+	if targetPart.Parent then
+		table.insert(filter, targetPart.Parent)
+	end
+
+	VisibilityRayParams.FilterDescendantsInstances = filter
+	return Workspace:Raycast(origin, direction, VisibilityRayParams) == nil
+end
+
+local function IsWithinFOV(targetPart, camera, aimPoint)
+	if not Settings.FOVEnabled then return true, 0 end
+	if not targetPart or not camera or not aimPoint then return false, math.huge end
+
+	local screenPos, onScreen = camera:WorldToViewportPoint(targetPart.Position)
+	if not onScreen or screenPos.Z <= 0 then return false, math.huge end
+
+	local dx = screenPos.X - aimPoint.X
+	local dy = screenPos.Y - aimPoint.Y
+	local fovDist = math.sqrt((dx * dx) + (dy * dy))
+	if fovDist > Settings.FOVRadius then return false, math.huge end
+
+	return true, fovDist
+end
+
+local function IsPartValidTarget(part, camera, aimPoint, myRoot)
+	if not part or not part.Parent or not part:IsA("BasePart") then
+		return false, math.huge
+	end
+	if IsBeyondRangeLimit(part.Position, myRoot) then
+		return false, math.huge
+	end
+	local char = part.Parent
+	local humanoid = char:FindFirstChildOfClass("Humanoid")
+	local player = Players:GetPlayerFromCharacter(char)
+	if not humanoid or humanoid.Health <= 0 then
+		return false, math.huge
+	end
+	if player and (player == LocalPlayer or IsIgnoredPlayer(player)) then
+		return false, math.huge
+	end
+	if not IsVisible(part) then
+		return false, math.huge
+	end
+	local inFOV, fovDist = IsWithinFOV(part, camera, aimPoint)
+	if not inFOV then
+		return false, math.huge
+	end
+	return true, fovDist
+end
+
+local function GetNearestEnemyPart()
+	if not ScriptFeaturesActive or not CanUseScriptFeatures() then
+		NearestEnemyPart = nil
+		return nil
+	end
+
+	local myChar = LocalPlayer.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not myRoot then
+		NearestEnemyPart = nil
+		return nil
+	end
+
+	local camera = CachedCamera
+	local aimPoint = GetAimScreenPoint(camera)
+
+	if NearestEnemyPart then
+		local currentValid = IsPartValidTarget(NearestEnemyPart, camera, aimPoint, myRoot)
+		if currentValid then
+			return NearestEnemyPart
+		end
+		NearestEnemyPart = nil
+	end
+
+	local bestPart, bestScore = nil, math.huge
+
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player ~= LocalPlayer and not IsIgnoredPlayer(player) and player.Character then
+			local char = player.Character
+			local humanoid = char:FindFirstChildOfClass("Humanoid")
+			local targetPart = GetTargetPart(char)
+
+			if humanoid and humanoid.Health > 0 and targetPart and not IsBeyondRangeLimit(targetPart.Position, myRoot) and IsVisible(targetPart) then
+				local inFOV, fovDist = IsWithinFOV(targetPart, camera, aimPoint)
+				if inFOV then
+					local worldDist = (targetPart.Position - myRoot.Position).Magnitude
+					local score = Settings.FOVEnabled and fovDist or worldDist
+					if score < bestScore then
+						bestScore = score
+						bestPart = targetPart
+					end
+				end
+			end
+		end
+	end
+
+	NearestEnemyPart = bestPart
+	return bestPart
+end
+
+local function UpdateFOVCircle(camera)
+	if not FOVCircle then return end
+	if not ScriptFeaturesActive or not CanUseScriptFeatures() or not Settings.FOVEnabled or Settings.HideFOV or not camera then
+		pcall(function() FOVCircle.Visible = false end)
+		return
+	end
+
+	local aimPoint = GetAimScreenPoint(camera)
+	if not aimPoint then
+		pcall(function() FOVCircle.Visible = false end)
+		return
+	end
+
+	pcall(function()
+		FOVCircle.Color = GetSelectedFOVColor()
+		FOVCircle.Position = aimPoint
+		FOVCircle.Radius = Settings.FOVRadius
+		FOVCircle.Visible = true
+	end)
+end
+
+local function UpdateESP()
+	if not HasDrawing() then return end
+
+	local anyESP = ScriptFeaturesActive and CanUseScriptFeatures() and (Settings.ESPName or Settings.ESPBox or Settings.ESPTracer or Settings.ESPDistance)
+	if not anyESP then
+		for _, visuals in pairs(ESPObjects) do HideESPVisuals(visuals) end
+		return
+	end
+
+	local camera = CachedCamera
+	local myChar = LocalPlayer.Character
+	local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+	if not camera or not myRoot then
+		for _, visuals in pairs(ESPObjects) do HideESPVisuals(visuals) end
+		return
+	end
+
+	local activeColor = GetSelectedESPColor()
+	local vpSize = camera.ViewportSize
+	local tracerOrigin = Vector2.new(vpSize.X * 0.5, vpSize.Y)
+
+	for player, visuals in pairs(ESPObjects) do
+		local char = player.Character
+		local humanoid = char and char:FindFirstChildOfClass("Humanoid")
+		local rootPart = char and char:FindFirstChild("HumanoidRootPart")
+		local headPart = char and char:FindFirstChild("Head")
+
+		if IsIgnoredPlayer(player) or not char or not humanoid or humanoid.Health <= 0 or not rootPart or IsBeyondRangeLimit(rootPart.Position, myRoot) then
+			HideESPVisuals(visuals)
+		else
+			local topWorld = headPart and (headPart.Position + Vector3.new(0, 0.75, 0)) or (rootPart.Position + Vector3.new(0, 2.5, 0))
+			local bottomWorld = rootPart.Position - Vector3.new(0, 3.0, 0)
+			local topScreen, topOnScreen = camera:WorldToViewportPoint(topWorld)
+			local bottomScreen, bottomOnScreen = camera:WorldToViewportPoint(bottomWorld)
+
+			if not topOnScreen and not bottomOnScreen then
+				HideESPVisuals(visuals)
+			else
+				local boxHeight = math.max(12, math.abs(bottomScreen.Y - topScreen.Y))
+				local boxWidth = math.max(8, boxHeight * 0.6)
+				local centerX = (topScreen.X + bottomScreen.X) * 0.5
+				local topY = math.min(topScreen.Y, bottomScreen.Y)
+				local bottomY = math.max(topScreen.Y, bottomScreen.Y)
+
+				if Settings.ESPName then
+					visuals.Name.Color = activeColor
+					visuals.Name.Text = player.DisplayName or player.Name
+					visuals.Name.Position = Vector2.new(centerX, topY - 16)
+					visuals.Name.Visible = true
+				else
+					visuals.Name.Visible = false
+				end
+
+				if Settings.ESPBox then
+					visuals.BoxOutline.Size = Vector2.new(boxWidth, boxHeight)
+					visuals.BoxOutline.Position = Vector2.new(centerX - boxWidth * 0.5, topY)
+					visuals.BoxOutline.Visible = true
+
+					visuals.Box.Color = activeColor
+					visuals.Box.Size = Vector2.new(boxWidth, boxHeight)
+					visuals.Box.Position = Vector2.new(centerX - boxWidth * 0.5, topY)
+					visuals.Box.Visible = true
+				else
+					visuals.BoxOutline.Visible = false
+					visuals.Box.Visible = false
+				end
+
+				if Settings.ESPTracer then
+					visuals.Tracer.Color = activeColor
+					visuals.Tracer.From = tracerOrigin
+					visuals.Tracer.To = Vector2.new(centerX, bottomY)
+					visuals.Tracer.Visible = true
+				else
+					visuals.Tracer.Visible = false
+				end
+
+				if Settings.ESPDistance then
+					local studs = math.floor((rootPart.Position - myRoot.Position).Magnitude)
+					visuals.Distance.Color = activeColor
+					visuals.Distance.Text = tostring(studs) .. "m"
+					visuals.Distance.Position = Vector2.new(centerX, bottomY + 3)
+					visuals.Distance.Visible = true
+				else
+					visuals.Distance.Visible = false
+				end
+			end
+		end
+	end
+end
+
+-- Silent Aim & Silent Throw hooks (zero camera manipulation)
+pcall(function()
+	if typeof(hookmetamethod) ~= "function" or typeof(getnamecallmethod) ~= "function" then return end
+
+	local function isFromCaller()
+		if typeof(checkcaller) ~= "function" then return false end
+		local ok, res = pcall(checkcaller)
+		return ok and res
+	end
+
+	local oldGameNamecall
+	oldGameNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+		local activeSilent = ScriptFeaturesActive and CanUseScriptFeatures() and (Settings.SilentAimEnabled or Settings.SilentThrowEnabled)
+		if not activeSilent or isFromCaller() or ShouldMissSilentAim() then
+			return oldGameNamecall(self, ...)
+		end
+
+		if self == Workspace then
+			local method = getnamecallmethod()
+			local targetPart = NearestEnemyPart
+			if targetPart and targetPart.Parent then
+				local targetPos = targetPart.Position
+				if method == "Raycast" then
+					local origin, direction, rayParams = ...
+					if typeof(origin) == "Vector3" and typeof(direction) == "Vector3" then
+						local mag = direction.Magnitude
+						local dirVec = targetPos - origin
+						if mag > 0 and dirVec.Magnitude > 1e-4 then
+							return oldGameNamecall(self, origin, dirVec.Unit * mag, rayParams)
+						end
+					end
+				elseif method == "FindPartOnRay" or method == "FindPartOnRayWithIgnoreList" or method == "FindPartOnRayWithWhitelist" then
+					local ray, ignoreOrWhitelist, terrainIsWater, ignoreWater = ...
+					if typeof(ray) == "Ray" then
+						local mag = ray.Direction.Magnitude
+						local dirVec = targetPos - ray.Origin
+						if mag > 0 and dirVec.Magnitude > 1e-4 then
+							return oldGameNamecall(self, Ray.new(ray.Origin, dirVec.Unit * mag), ignoreOrWhitelist, terrainIsWater, ignoreWater)
+						end
+					end
+				end
+			end
+		end
+
+		return oldGameNamecall(self, ...)
+	end)
+
+	if Mouse then
+		pcall(function()
+			local oldMouseIndex
+			oldMouseIndex = hookmetamethod(Mouse, "__index", function(self, key)
+				if not isFromCaller() and self == Mouse then
+					local activeSilent = ScriptFeaturesActive and CanUseScriptFeatures() and (Settings.SilentAimEnabled or Settings.SilentThrowEnabled)
+					if activeSilent and not ShouldMissSilentAim() then
+						local targetPart = NearestEnemyPart
+						if targetPart and targetPart.Parent then
+							if key == "Hit" then
+								return CFrame.new(targetPart.Position)
+							elseif key == "Target" then
+								return targetPart
+							end
+						end
+					end
+				end
+				return oldMouseIndex(self, key)
+			end)
+		end)
+	end
+end)
+
+RunService.RenderStepped:Connect(function()
+	CachedCamera = Workspace.CurrentCamera
+	local camera = CachedCamera
+	local now = os.clock()
+
+	local activeAllowed = ScriptFeaturesActive and CanUseScriptFeatures()
+	InvalidateLockedTargetIfIgnored()
+
+	local needsTarget = activeAllowed and (Settings.SilentAimEnabled or Settings.SilentThrowEnabled or Settings.AimbotEnabled)
+	if needsTarget then
+		if (now - LastTargetScan) >= 0.08 then
+			LastTargetScan = now
+			GetNearestEnemyPart()
+		end
+	elseif NearestEnemyPart ~= nil then
+		NearestEnemyPart = nil
+	end
+
+	if (now - LastHubGuiSearch) >= 0.25 then
+		PollHubOpenCloseState()
+	end
+
+	if (Settings.HubAccentColor == "Rainbow" or Settings.HubBackgroundColor == "Rainbow") and (now - LastHubRainbowUpdate >= 0.06) then
+		LastHubRainbowUpdate = now
+		ApplyHubColors()
+	end
+
+	if activeAllowed and Settings.AimbotEnabled then
+		local target = NearestEnemyPart
+		local targetPlayer = target and target.Parent and Players:GetPlayerFromCharacter(target.Parent)
+		if camera and target and target.Parent and not IsIgnoredPlayer(targetPlayer) then
+			local camPos = camera.CFrame.Position
+			local delta = target.Position - camPos
+			local dist = delta.Magnitude
+			if dist > 1.5 then
+				local desiredCFrame = CFrame.new(camPos, target.Position)
+				local alpha = math.clamp(1 - Settings.Smoothness, 0.05, 0.45)
+				camera.CFrame = camera.CFrame:Lerp(desiredCFrame, alpha)
+			end
+		end
+	end
+
+	UpdateFOVCircle(camera)
+
+	if (now - LastESPUpdate) >= 0.04 then
+		LastESPUpdate = now
+		UpdateESP()
+	end
+
+	if (now - LastHitboxUpdate) >= 0.05 then
+		LastHitboxUpdate = now
+		UpdateHitboxes()
+	end
+end)
+
+local function PlayBoomboxMusic()
+	if not CanUseScriptFeatures() then return end
+	local assetId = NormalizeSoundId(Settings.BoomboxId)
+	if not assetId then
+		return
+	end
+	pcall(function()
+		BoomboxSound.Looped = Settings.BoomboxLoop
+		BoomboxSound.Volume = Settings.BoomboxVolume
+		BoomboxSound.SoundId = assetId
+		BoomboxSound:Play()
+	end)
+end
+
+local function StopBoomboxMusic()
+	pcall(function()
+		BoomboxSound:Stop()
+	end)
+end
+
+-- ==========================================
+-- LUNA INTERFACE SUITE WRAPPERS & WINDOW
+-- ==========================================
+local Window = Library:CreateWindow({
+	Title = "ROXO HUB — Combat & ESP",
+	Subtitle = "Luna Interface Suite • v1.6",
+	Theme = "Dark",
+	Size = UDim2.fromOffset(620, 420),
+	ConfigurationSaving = {
+		Enabled = false
+	}
+})
+
+if Library and Library.Scheme and Library.Scheme.BackgroundColor then
+	DefaultBackgroundColor = Library.Scheme.BackgroundColor
+end
+
+local function SendHubNotification(title, content)
+	pcall(function()
+		if typeof(Library.Notification) == "function" then
+			Library:Notification({
+				Title = tostring(title),
+				Content = tostring(content),
+				Duration = 4
+			})
+		elseif typeof(Window.Notification) == "function" then
+			Window:Notification({
+				Title = tostring(title),
+				Content = tostring(content),
+				Duration = 4
+			})
+		elseif typeof(Library.Notify) == "function" then
+			Library:Notify({
+				Title = tostring(title),
+				Content = tostring(content),
+				Duration = 4
+			})
+		else
+			warn("[" .. tostring(title) .. "] " .. tostring(content))
+		end
+	end)
+end
+
+local function SetLabelValue(labelObj, textValue)
+	if not labelObj then return end
+	pcall(function()
+		if typeof(labelObj.Set) == "function" then
+			labelObj:Set({
+				Title = tostring(labelObj.Title or "Info"),
+				Description = tostring(textValue)
+			})
+		elseif typeof(labelObj.SetText) == "function" then
+			labelObj:SetText(tostring(textValue))
+		elseif labelObj.Description ~= nil then
+			labelObj.Description = tostring(textValue)
+		elseif labelObj.Text ~= nil then
+			labelObj.Text = tostring(textValue)
+		end
+	end)
+end
+
+local function LunaAddSection(tab, name)
+	if typeof(tab.AddSection) == "function" then
+		return tab:AddSection({ Name = name, Tab = tab })
+	elseif typeof(Window.AddSection) == "function" then
+		return Window:AddSection({ Name = name, Tab = tab })
+	end
+	return tab
+end
+
+local function LunaAddParagraph(section, title, description)
+	local target = section
+	if typeof(section.AddParagraph) == "function" then
+		return section:AddParagraph({
+			Title = title,
+			Description = description
+		})
+	elseif typeof(Window.AddParagraph) == "function" then
+		return Window:AddParagraph({
+			Title = title,
+			Description = description,
+			Section = section
+		})
+	end
+	return nil
+end
+
+local function LunaAddToggle(section, cfg)
+	if typeof(section.AddToggle) == "function" then
+		return section:AddToggle({
+			Title = cfg.Text,
+			Value = cfg.Default == true,
+			Callback = cfg.Callback
+		})
+	elseif typeof(Window.AddToggle) == "function" then
+		return Window:AddToggle({
+			Title = cfg.Text,
+			Value = cfg.Default == true,
+			Callback = cfg.Callback,
+			Section = section
+		})
+	end
+	return nil
+end
+
+local function LunaAddSlider(section, cfg)
+	if typeof(section.AddSlider) == "function" then
+		return section:AddSlider({
+			Title = cfg.Text,
+			Min = cfg.Min,
+			Max = cfg.Max,
+			Value = cfg.Default,
+			Increment = cfg.Increment or (cfg.Rounding == 2 and 0.05 or 1),
+			Callback = cfg.Callback
+		})
+	elseif typeof(Window.AddSlider) == "function" then
+		return Window:AddSlider({
+			Title = cfg.Text,
+			Min = cfg.Min,
+			Max = cfg.Max,
+			Value = cfg.Default,
+			Increment = cfg.Increment or (cfg.Rounding == 2 and 0.05 or 1),
+			Callback = cfg.Callback,
+			Section = section
+		})
+	end
+	return nil
+end
+
+local function LunaAddDropdown(section, cfg)
+	local defaultVal = cfg.Default
+	if cfg.Multi then
+		defaultVal = {}
+	elseif type(cfg.Default) == "number" and cfg.Values and cfg.Values[cfg.Default] then
+		defaultVal = cfg.Values[cfg.Default]
+	end
+
+	if typeof(section.AddDropdown) == "function" then
+		return section:AddDropdown({
+			Title = cfg.Text,
+			Values = cfg.Values,
+			Value = defaultVal,
+			Multi = cfg.Multi == true,
+			Callback = cfg.Callback
+		})
+	elseif typeof(Window.AddDropdown) == "function" then
+		return Window:AddDropdown({
+			Title = cfg.Text,
+			Values = cfg.Values,
+			Value = defaultVal,
+			Multi = cfg.Multi == true,
+			Callback = cfg.Callback,
+			Section = section
+		})
+	end
+	return nil
+end
+
+local function LunaAddInput(section, cfg)
+	if typeof(section.AddInput) == "function" then
+		return section:AddInput({
+			Title = cfg.Text,
+			Placeholder = cfg.Placeholder or "",
+			Value = cfg.Default or "",
+			Callback = cfg.Callback
+		})
+	elseif typeof(Window.AddInput) == "function" then
+		return Window:AddInput({
+			Title = cfg.Text,
+			Placeholder = cfg.Placeholder or "",
+			Value = cfg.Default or "",
+			Callback = cfg.Callback,
+			Section = section
+		})
+	end
+	return nil
+end
+
+local function LunaAddButton(section, title, callback)
+	if typeof(section.AddButton) == "function" then
+		return section:AddButton({
+			Title = title,
+			Callback = callback
+		})
+	elseif typeof(Window.AddButton) == "function" then
+		return Window:AddButton({
+			Title = title,
+			Callback = callback,
+			Section = section
+		})
+	end
+	return nil
+end
+
+local function MakeLunaTab(title, iconId)
+	if typeof(Window.AddTab) == "function" then
+		return Window:AddTab({
+			Title = title,
+			Icon = iconId
+		})
+	end
+	return Window
+end
+
+local function UnloadScriptFeatures()
+	ScriptFeaturesActive = false
+	NearestEnemyPart = nil
+	ResetAllHitboxes()
+	for _, visuals in pairs(ESPObjects) do
+		HideESPVisuals(visuals)
+	end
+	UpdateFOVCircle(CachedCamera)
+	StopBoomboxMusic()
+	PlayUISound(CloseHubSound)
+end
+
+local function LoadScriptFeatures()
+	if not CanUseScriptFeatures() then
+		UnloadScriptFeatures()
+		SyncLockHubState()
+		SendHubNotification("Combat & ESP", "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER")
+		return
+	end
+	ScriptFeaturesActive = true
+	SyncLockHubState()
+	UpdateHitboxes()
+	UpdateESP()
+	UpdateFOVCircle(CachedCamera)
+	PlayUISound(OpenHubSound)
+end
+
+local Tabs = {
+	Combat = MakeLunaTab("Combat", "rbxassetid://11963373994"),
+	Visuals = MakeLunaTab("ESP", "rbxassetid://11963373994"),
+	Boombox = MakeLunaTab("Boombox", "rbxassetid://11963373994"),
+	UpdateLog = MakeLunaTab("Update Log", "rbxassetid://11963373994"),
+	AllUpInfo = MakeLunaTab("All Up Info", "rbxassetid://11963373994"),
+	Menu = MakeLunaTab("UI Settings", "rbxassetid://11963373994")
+}
+
+-- ==========================================
+-- COMBAT TAB
+-- ==========================================
+local AimGroup = LunaAddSection(Tabs.Combat, "Aimbot & Silent Aim")
+
+LunaAddToggle(AimGroup, {
+	Text = "Silent Aim",
+	Default = false,
+	Callback = function(v)
+		if not CanUseScriptFeatures() then
+			Settings.SilentAimEnabled = false
+			SyncLockHubState()
+			return
+		end
+		Settings.SilentAimEnabled = v
+	end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "Silent Aim Miss Chance",
+	Default = false,
+	Callback = function(v)
+		Settings.SilentAimMissChanceEnabled = v
+		SetElementVisible(MissChanceSlider, v)
+	end
+})
+
+MissChanceSlider = LunaAddSlider(AimGroup, {
+	Text = "Miss Chance (%)",
+	Default = 15,
+	Min = 0,
+	Max = 100,
+	Rounding = 0,
+	Callback = function(v)
+		Settings.SilentAimMissChance = v
+	end
+})
+SetElementVisible(MissChanceSlider, false)
+
+LunaAddToggle(AimGroup, {
+	Text = "Silent Throw (Nearest Enemy)",
+	Default = false,
+	Callback = function(v)
+		if not CanUseScriptFeatures() then
+			Settings.SilentThrowEnabled = false
+			SyncLockHubState()
+			return
+		end
+		Settings.SilentThrowEnabled = v
+	end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "Aimbot (Nearest Enemy)",
+	Default = false,
+	Callback = function(v)
+		if not CanUseScriptFeatures() then
+			Settings.AimbotEnabled = false
+			SyncLockHubState()
+			return
+		end
+		Settings.AimbotEnabled = v
+	end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "Team Check (Ignore Teammates)",
+	Default = false,
+	Callback = function(v)
+		Settings.TeamCheck = v
+		InvalidateLockedTargetIfIgnored()
+		UpdateHitboxes()
+	end
+})
+
+LunaAddDropdown(AimGroup, {
+	Values = TeamFilterChoices,
+	Default = 1,
+	Multi = false,
+	Text = "Team Filter (Blue / Red / Green)",
+	Callback = function(v)
+		local chosen = type(v) == "table" and v[1] or v
+		if chosen then
+			Settings.TeamFilter = chosen
+			InvalidateLockedTargetIfIgnored()
+			UpdateHitboxes()
+		end
+	end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "Ignore 600m+ Range (Off = All Range)",
+	Default = false,
+	Callback = function(v)
+		Settings.IgnoreFarRange600m = v
+		NearestEnemyPart = nil
+	end
+})
+
+LunaAddDropdown(AimGroup, {
+	Values = { "Random", "Head", "HumanoidRootPart", "UpperTorso", "Torso" },
+	Default = 2,
+	Multi = false,
+	Text = "Target Part",
+	Callback = function(v)
+		local chosen = type(v) == "table" and v[1] or v
+		if chosen then
+			Settings.AimPart = chosen
+			NearestEnemyPart = nil
+		end
+	end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "Wall Check",
+	Default = true,
+	Callback = function(v) Settings.WallCheck = v end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "FOV Mode",
+	Default = false,
+	Callback = function(v) Settings.FOVEnabled = v end
+})
+
+LunaAddToggle(AimGroup, {
+	Text = "Hide FOV",
+	Default = false,
+	Callback = function(v) Settings.HideFOV = v end
+})
+
+LunaAddSlider(AimGroup, {
+	Text = "FOV Radius",
+	Default = 180,
+	Min = 30,
+	Max = 600,
+	Rounding = 0,
+	Callback = function(v) Settings.FOVRadius = v end
+})
+
+LunaAddDropdown(AimGroup, {
+	Values = ColorChoices,
+	Default = 8,
+	Multi = false,
+	Text = "FOV Color Mode",
+	Callback = function(v)
+		local chosen = type(v) == "table" and v[1] or v
+		if chosen then Settings.FOVColor = chosen end
+	end
+})
+
+LunaAddSlider(AimGroup, {
+	Text = "Aimbot Smoothness",
+	Default = 0.2,
+	Min = 0,
+	Max = 0.9,
+	Rounding = 2,
+	Callback = function(v) Settings.Smoothness = v end
+})
+
+local HitboxGroup = LunaAddSection(Tabs.Combat, "Hitbox Expander")
+
+LunaAddToggle(HitboxGroup, {
+	Text = "Hitbox Expander",
+	Default = false,
+	Callback = function(v)
+		if not CanUseScriptFeatures() then
+			Settings.HitboxEnabled = false
+			SyncLockHubState()
+			return
+		end
+		Settings.HitboxEnabled = v
+		UpdateHitboxes()
+	end
+})
+
+LunaAddDropdown(HitboxGroup, {
+	Values = HitboxPartChoices,
+	Default = 1,
+	Multi = false,
+	Text = "Hitbox Part",
+	Callback = function(v)
+		local chosen = type(v) == "table" and v[1] or v
+		if chosen then
+			ResetAllHitboxes()
+			Settings.HitboxPart = chosen
+			UpdateHitboxes()
+		end
+	end
+})
+
+LunaAddSlider(HitboxGroup, {
+	Text = "Hitbox Size (Studs)",
+	Default = 8,
+	Min = 2,
+	Max = 30,
+	Rounding = 1,
+	Callback = function(v)
+		Settings.HitboxSize = v
+		UpdateHitboxes()
+	end
+})
+
+LunaAddSlider(HitboxGroup, {
+	Text = "Hitbox Transparency",
+	Default = 0.7,
+	Min = 0,
+	Max = 1,
+	Rounding = 2,
+	Callback = function(v)
+		Settings.HitboxTransparency = v
+		UpdateHitboxes()
+	end
+})
+
+-- ==========================================
+-- ESP TAB
+-- ==========================================
+local EspGroup = LunaAddSection(Tabs.Visuals, "ESP Toggles & Ignore List")
+
+LunaAddInput(EspGroup, {
+	Default = "",
+	Text = "Search Players (Do Not Target)",
+	Placeholder = "Type name or display name...",
+	Callback = function(text)
+		DoNotTargetSearchText = tostring(text or "")
+		RefreshDoNotTargetDropdown()
+	end
+})
+
+DoNotTargetDropdown = LunaAddDropdown(EspGroup, {
+	Values = GetServerPlayerNames(""),
+	Default = {},
+	Multi = true,
+	Text = "Do Not Target (Ignored by Aim & ESP)",
+	Callback = function(selected)
+		local nextIgnored = {}
+
+		if typeof(selected) == "table" then
+			for k, v in pairs(selected) do
+				if typeof(k) == "string" and v == true then
+					nextIgnored[k] = true
+				elseif typeof(v) == "string" then
+					nextIgnored[v] = true
+				end
+			end
+		end
+
+		if DoNotTargetSearchText ~= "" then
+			local visibleSet = {}
+			for _, name in ipairs(GetServerPlayerNames(DoNotTargetSearchText)) do
+				visibleSet[name] = true
+			end
+			for prevName, isPrevIgnored in pairs(Settings.DoNotTarget) do
+				if isPrevIgnored and not visibleSet[prevName] then
+					nextIgnored[prevName] = true
+				end
+			end
+		end
+
+		Settings.DoNotTarget = nextIgnored
+		InvalidateLockedTargetIfIgnored()
+		UpdateHitboxes()
+	end
+})
+
+LunaAddButton(EspGroup, "Clear Ignored List", function()
+	table.clear(Settings.DoNotTarget)
+	DoNotTargetSearchText = ""
+	SetDropdownSelected(DoNotTargetDropdown, {})
+	RefreshDoNotTargetDropdown()
+	UpdateHitboxes()
+end)
+
+LunaAddToggle(EspGroup, { Text = "ESP Name", Default = false, Callback = function(v) Settings.ESPName = v end })
+LunaAddToggle(EspGroup, { Text = "ESP Box", Default = false, Callback = function(v) Settings.ESPBox = v end })
+LunaAddToggle(EspGroup, { Text = "ESP Tracer", Default = false, Callback = function(v) Settings.ESPTracer = v end })
+LunaAddToggle(EspGroup, { Text = "ESP Distance", Default = false, Callback = function(v) Settings.ESPDistance = v end })
+LunaAddDropdown(EspGroup, {
+	Values = ColorChoices,
+	Default = 1,
+	Multi = false,
+	Text = "ESP Color Mode",
+	Callback = function(v)
+		local chosen = type(v) == "table" and v[1] or v
+		if chosen then Settings.ESPColor = chosen end
+	end
+})
+
+-- ==========================================
+-- BOOMBOX TAB
+-- ==========================================
+local BoomboxGroup = LunaAddSection(Tabs.Boombox, "Music Player")
+
+LunaAddInput(BoomboxGroup, {
+	Default = "",
+	Text = "Roblox Music ID",
+	Placeholder = "Enter Sound ID (e.g. 1837849285)",
+	Callback = function(value)
+		Settings.BoomboxId = value
+	end
+})
+
+LunaAddToggle(BoomboxGroup, {
+	Text = "Loop Track",
+	Default = true,
+	Callback = function(v)
+		Settings.BoomboxLoop = v
+		BoomboxSound.Looped = v
+	end
+})
+
+LunaAddSlider(BoomboxGroup, {
+	Text = "Volume",
+	Default = 0.7,
+	Min = 0,
+	Max = 2,
+	Rounding = 2,
+	Callback = function(v)
+		Settings.BoomboxVolume = v
+		BoomboxSound.Volume = v
+	end
+})
+
+LunaAddButton(BoomboxGroup, "Play Music", function()
+	PlayBoomboxMusic()
+end)
+
+LunaAddButton(BoomboxGroup, "Stop Music", function()
+	StopBoomboxMusic()
+end)
+
+-- ==========================================
+-- UPDATE LOG TAB
+-- ==========================================
+local LogGroup = LunaAddSection(Tabs.UpdateLog, "Version History")
+LunaAddParagraph(LogGroup, "v1.6 — Teams & Hitbox Expander", "• Added Hitbox Expander with Size, Transparency & Part controls\n• Added Blue, Red, Green team filter + Team Check across combat & ESP")
+LunaAddParagraph(LogGroup, "v1.5 — All-Range Default & 600m Toggle", "• All-range support enabled by default for ESP, Silent Aim & Aimbot\n• Added Ignore 600m+ Range toggle to limit range to 600m when on")
+
+-- ==========================================
+-- ALL UP INFO TAB
+-- ==========================================
+local ProfileGroup = LunaAddSection(Tabs.AllUpInfo, "Player Profile & Usage")
+local FeedbackGroup = LunaAddSection(Tabs.AllUpInfo, "Script Feedback")
+local ScriptControlGroup = LunaAddSection(Tabs.AllUpInfo, "Script Control")
+local CommentsGroup = LunaAddSection(Tabs.AllUpInfo, "Comments")
+
+local function BuildProfileSummary()
+	local currentVote = AllUpInfoData.UserVotes[MyUserKey] or "NONE"
+	local statusText
+	if IsUserBlacklisted(LocalPlayer.UserId) and not IS_OWNER then
+		statusText = "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER (BLACKLISTED)"
+	elseif AllUpInfoData.Locked then
+		statusText = IS_OWNER
+			and "LOCKED (Owner Access Active)"
+			or "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER"
+	else
+		statusText = ScriptFeaturesActive and "Loaded / Active" or "Unloaded"
+	end
+
+	return string.format(
+		"Player: %s (@%s)\nUser ID: %d\nAccount Age: %d days\nYour Script Runs: %d\nYour Vote: %s\nStatus: %s",
+		LocalPlayer.DisplayName,
+		LocalPlayer.Name,
+		LocalPlayer.UserId,
+		LocalPlayer.AccountAge,
+		AllUpInfoData.UserExecutions[MyUserKey] or 1,
+		string.upper(currentVote),
+		statusText
+	)
+end
+
+local ProfileInfoLabel = LunaAddParagraph(ProfileGroup, "Player Summary", BuildProfileSummary())
+
+local initLikes, initDislikes = GetVoteCounts()
+local VoteSummaryLabel = LunaAddParagraph(
+	FeedbackGroup,
+	"Vote Totals",
+	string.format("Likes: %d  |  Dislikes: %d", initLikes, initDislikes)
+)
+
+local LockStatusLabel = LunaAddParagraph(
+	ScriptControlGroup,
+	"Script State",
+	AllUpInfoData.Locked and "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER" or "Auto-saved state ready."
+)
+
+local UniqueExecutionsLabel = nil
+local CurrentExecutorsLabel = nil
+local ExecutorListLabel = nil
+local BlacklistTargetIdInput = ""
+
+local function GetExecutorListChoices()
+	local list = {}
+	for userKey, prof in pairs(AllUpInfoData.ExecutorProfiles) do
+		local uid = tonumber(prof.UserId) or tonumber(userKey) or 0
+		if uid ~= OWNER_ID then
+			local mark = AllUpInfoData.BlacklistedUsers[tostring(uid)] and "[BLACKLISTED] " or ""
+			table.insert(list, string.format("%s%s (@%s) | %d", mark, prof.DisplayName, prof.Username, uid))
+		end
+	end
+	table.sort(list)
+	if #list == 0 then
+		table.insert(list, "None")
+	end
+	return list
+end
+
+local BlacklistDropdown = nil
+
+local function BuildExecutorHistoryText()
+	local entries = {}
+	for userKey, prof in pairs(AllUpInfoData.ExecutorProfiles) do
+		table.insert(entries, {
+			Key = tostring(userKey),
+			DisplayName = tostring(prof.DisplayName or "Player"),
+			Username = tostring(prof.Username or "Unknown"),
+			UserId = tonumber(prof.UserId) or tonumber(userKey) or 0,
+			Runs = tonumber(prof.Runs) or AllUpInfoData.UserExecutions[tostring(userKey)] or 1,
+			Blacklisted = AllUpInfoData.BlacklistedUsers[tostring(userKey)] == true
+		})
+	end
+
+	table.sort(entries, function(a, b)
+		return a.UserId < b.UserId
+	end)
+
+	if #entries == 0 then
+		return "No executors recorded yet."
+	end
+
+	local lines = {}
+	for _, item in ipairs(entries) do
+		local tag = (item.UserId == OWNER_ID) and " [OWNER]" or (item.Blacklisted and " [BLACKLISTED]" or " [ACTIVE]")
+		table.insert(lines, string.format(
+			"%s (@%s) | ID: %d | Runs: %d%s",
+			item.DisplayName,
+			item.Username,
+			item.UserId,
+			item.Runs,
+			tag
+		))
+	end
+	return table.concat(lines, "\n")
+end
+
+local function BuildCommentsFeedText()
+	if #AllUpInfoData.Comments == 0 then
+		return "No comments yet. Be the first to comment!"
+	end
+
+	local lines = {}
+	local startIdx = math.max(1, #AllUpInfoData.Comments - 14)
+	for i = #AllUpInfoData.Comments, startIdx, -1 do
+		local c = AllUpInfoData.Comments[i]
+		table.insert(lines, string.format(
+			"%s (@%s | ID: %d)\n• %s",
+			c.DisplayName,
+			c.Username,
+			c.UserId,
+			c.Text
+		))
+	end
+	return table.concat(lines, "\n\n")
+end
+
+local CommentsFeedLabel = LunaAddParagraph(CommentsGroup, "Recent Comments", BuildCommentsFeedText())
+local DraftCommentText = ""
+
+RefreshAllUpInfoUI = function()
+	SetLabelValue(ProfileInfoLabel, BuildProfileSummary())
+
+	local l, d = GetVoteCounts()
+	SetLabelValue(VoteSummaryLabel, string.format("Likes: %d  |  Dislikes: %d", l, d))
+
+	SetLabelValue(
+		LockStatusLabel,
+		AllUpInfoData.Locked
+			and "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER"
+			or (ScriptFeaturesActive and "Script is LOADED." or "Script is UNLOADED.")
+	)
+
+	if UniqueExecutionsLabel then
+		SetLabelValue(UniqueExecutionsLabel, tostring(GetSavedExecutionCount()))
+	end
+	if CurrentExecutorsLabel then
+		SetLabelValue(CurrentExecutorsLabel, tostring(GetCurrentExecutorCount()))
+	end
+	if ExecutorListLabel then
+		SetLabelValue(ExecutorListLabel, BuildExecutorHistoryText())
+	end
+	if BlacklistDropdown then
+		SetDropdownOptions(BlacklistDropdown, GetExecutorListChoices())
+	end
+
+	SetLabelValue(CommentsFeedLabel, BuildCommentsFeedText())
+end
+
+LunaAddButton(FeedbackGroup, "Like", function()
+	if AllUpInfoData.UserVotes[MyUserKey] == "like" then
+		AllUpInfoData.UserVotes[MyUserKey] = nil
+		SendHubNotification("All Up Info", "Like removed (auto-saved).")
+	else
+		AllUpInfoData.UserVotes[MyUserKey] = "like"
+		SendHubNotification("All Up Info", "Liked script (auto-saved).")
+	end
+	SaveAllUpInfoData(AllUpInfoData)
+	RefreshAllUpInfoUI()
+end)
+
+LunaAddButton(FeedbackGroup, "Dislike", function()
+	if AllUpInfoData.UserVotes[MyUserKey] == "dislike" then
+		AllUpInfoData.UserVotes[MyUserKey] = nil
+		SendHubNotification("All Up Info", "Dislike removed (auto-saved).")
+	else
+		AllUpInfoData.UserVotes[MyUserKey] = "dislike"
+		SendHubNotification("All Up Info", "Disliked script (auto-saved).")
+	end
+	SaveAllUpInfoData(AllUpInfoData)
+	RefreshAllUpInfoUI()
+end)
+
+if IS_OWNER then
+	LunaAddButton(ScriptControlGroup, "Load Script", function()
+		LoadScriptFeatures()
+		RefreshAllUpInfoUI()
+		SendHubNotification("All Up Info", "Script loaded.")
+	end)
+else
+	LunaAddButton(ScriptControlGroup, "Unload Script", function()
+		UnloadScriptFeatures()
+		RefreshAllUpInfoUI()
+		SendHubNotification("All Up Info", "Script unloaded.")
+	end)
+end
+
+LunaAddInput(CommentsGroup, {
+	Default = "",
+	Text = "Write a Comment",
+	Placeholder = "Type your comment here...",
+	Callback = function(text)
+		DraftCommentText = tostring(text or "")
+	end
+})
+
+LunaAddButton(CommentsGroup, "Post Comment", function()
+	local cleaned = DraftCommentText:gsub("^%s+", ""):gsub("%s+$", "")
+	if #cleaned == 0 then
+		SendHubNotification("Comments", "Please write a comment first.")
+		return
+	end
+
+	table.insert(AllUpInfoData.Comments, {
+		DisplayName = LocalPlayer.DisplayName,
+		Username = LocalPlayer.Name,
+		UserId = LocalPlayer.UserId,
+		Text = cleaned
+	})
+
+	DraftCommentText = ""
+	SaveAllUpInfoData(AllUpInfoData)
+	RefreshAllUpInfoUI()
+	SendHubNotification("Comments", "Comment posted & auto-saved.")
+end)
+
+if IS_OWNER then
+	local OwnerDevGroup = LunaAddSection(Tabs.AllUpInfo, "Developer Controls (ID 3865313123)")
+
+	UniqueExecutionsLabel = LunaAddParagraph(
+		OwnerDevGroup,
+		"Execution (Saved Total)",
+		tostring(GetSavedExecutionCount())
+	)
+
+	CurrentExecutorsLabel = LunaAddParagraph(
+		OwnerDevGroup,
+		"Current Executor (Live Now)",
+		tostring(GetCurrentExecutorCount())
+	)
+
+	LunaAddToggle(OwnerDevGroup, {
+		Text = "Lock Script (Blocks Non-Owners)",
+		Default = AllUpInfoData.Locked,
+		Callback = function(lockedState)
+			AllUpInfoData.Locked = lockedState
+			SaveAllUpInfoData(AllUpInfoData)
+
+			if lockedState then
+				if not IS_OWNER then
+					UnloadScriptFeatures()
+				else
+					ScriptFeaturesActive = true
+				end
+				SyncLockHubState()
+				SendHubNotification("Developer Lock", "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER")
+			else
+				ScriptFeaturesActive = true
+				SyncLockHubState()
+				SendHubNotification("Developer Lock", "Script unlocked by developer.")
+			end
+
+			RefreshAllUpInfoUI()
+		end
+	})
+
+	local ExecutorListGroup = LunaAddSection(Tabs.AllUpInfo, "Who Executed & Blacklist (Owner Only)")
+
+	ExecutorListLabel = LunaAddParagraph(ExecutorListGroup, "Recorded Executors", BuildExecutorHistoryText())
+
+	BlacklistDropdown = LunaAddDropdown(ExecutorListGroup, {
+		Values = GetExecutorListChoices(),
+		Default = 1,
+		Multi = false,
+		Text = "Select Executor",
+		Callback = function(selectedStr)
+			local chosen = type(selectedStr) == "table" and selectedStr[1] or selectedStr
+			local idMatch = tostring(chosen or ""):match("(%d+)%s*$")
+			if idMatch then
+				BlacklistTargetIdInput = idMatch
+			end
+		end
+	})
+
+	LunaAddInput(ExecutorListGroup, {
+		Default = "",
+		Text = "User ID or Username to Blacklist",
+		Placeholder = "Enter UserId or Username...",
+		Callback = function(val)
+			BlacklistTargetIdInput = tostring(val or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		end
+	})
+
+	local function resolveTargetUserId(rawInput)
+		local cleaned = tostring(rawInput or ""):gsub("^%s+", ""):gsub("%s+$", "")
+		if cleaned == "" then
+			return nil
+		end
+		local directId = tonumber(cleaned:match("%d+"))
+		if directId and tostring(directId) == cleaned then
+			return directId
+		end
+		for userKey, prof in pairs(AllUpInfoData.ExecutorProfiles) do
+			if tostring(prof.Username):lower() == cleaned:lower() or tostring(prof.DisplayName):lower() == cleaned:lower() then
+				return tonumber(prof.UserId) or tonumber(userKey)
+			end
+		end
+		for _, plr in ipairs(Players:GetPlayers()) do
+			if plr.Name:lower() == cleaned:lower() or (plr.DisplayName and plr.DisplayName:lower() == cleaned:lower()) then
+				return plr.UserId
+			end
+		end
+		return directId
+	end
+
+	LunaAddButton(ExecutorListGroup, "Blacklist User", function()
+		local targetId = resolveTargetUserId(BlacklistTargetIdInput)
+		if not targetId or targetId == OWNER_ID then
+			SendHubNotification("Blacklist", "Enter a valid non-owner User ID or Username.")
+			return
+		end
+		local key = tostring(targetId)
+		AllUpInfoData.BlacklistedUsers[key] = true
+		if not AllUpInfoData.ExecutorProfiles[key] then
+			AllUpInfoData.ExecutorProfiles[key] = {
+				DisplayName = "User " .. key,
+				Username = "ID_" .. key,
+				UserId = targetId,
+				Runs = AllUpInfoData.UserExecutions[key] or 0
+			}
+		end
+		SaveAllUpInfoData(AllUpInfoData)
+		SyncLockHubState()
+		RefreshAllUpInfoUI()
+		SendHubNotification("Blacklist", "Blacklisted User ID " .. key .. " (auto-saved).")
+	end)
+
+	LunaAddButton(ExecutorListGroup, "Unblacklist User", function()
+		local targetId = resolveTargetUserId(BlacklistTargetIdInput)
+		if not targetId then
+			SendHubNotification("Blacklist", "Enter a valid User ID or Username to unblacklist.")
+			return
+		end
+		local key = tostring(targetId)
+		AllUpInfoData.BlacklistedUsers[key] = nil
+		SaveAllUpInfoData(AllUpInfoData)
+		SyncLockHubState()
+		RefreshAllUpInfoUI()
+		SendHubNotification("Blacklist", "Removed User ID " .. key .. " from blacklist (auto-saved).")
+	end)
+
+	LunaAddButton(OwnerDevGroup, "Refresh Saved Info", function()
+		AllUpInfoData = LoadAllUpInfoData()
+		SyncCurrentExecutors()
+		SyncLockHubState()
+		RefreshAllUpInfoUI()
+		SendHubNotification("All Up Info", "Saved data & live executors refreshed.")
+	end)
+end
+
+-- ==========================================
+-- UI SETTINGS TAB
+-- ==========================================
+local MenuGroup = LunaAddSection(Tabs.Menu, "Menu & Audio")
+
+LunaAddToggle(MenuGroup, {
+	Text = "Hub Polish",
+	Default = false,
+	Callback = function(enabled)
+		SetHubPolish(enabled)
+		if enabled then
+			ApplyHubColors()
+		end
+	end
+})
+
+LunaAddToggle(MenuGroup, {
+	Text = "UI Sounds (Open / Close / Click)",
+	Default = true,
+	Callback = function(enabled)
+		Settings.UISoundsEnabled = enabled
+	end
+})
+
+LunaAddDropdown(MenuGroup, {
+	Values = UISoundChoices,
+	Default = 1,
+	Multi = false,
+	Text = "UI Sound Style",
+	Callback = function(styleName)
+		local chosen = type(styleName) == "table" and styleName[1] or styleName
+		if chosen then
+			Settings.UISoundStyle = chosen
+			ApplyUISoundStyle()
+			PlayUISound(ClickButtonSound)
+		end
+	end
+})
+
+LunaAddInput(MenuGroup, {
+	Default = "",
+	Text = "Custom UI Sound ID",
+	Placeholder = "Enter Sound ID (for Custom style)...",
+	Callback = function(value)
+		Settings.UICustomSoundId = value
+		if Settings.UISoundStyle == "Custom" then
+			ApplyUISoundStyle()
+		end
+	end
+})
+
+LunaAddSlider(MenuGroup, {
+	Text = "UI Sound Volume",
+	Default = 0.45,
+	Min = 0,
+	Max = 2,
+	Rounding = 2,
+	Callback = function(v)
+		Settings.UISoundVolume = v
+		ApplyUISoundStyle()
+	end
+})
+
+LunaAddButton(MenuGroup, "Test UI Sound", function()
+	ApplyUISoundStyle()
+	PlayUISound(ClickButtonSound)
+end)
+
+LunaAddDropdown(MenuGroup, {
+	Values = ColorChoices,
+	Default = 1,
+	Multi = false,
+	Text = "Hub Accent / Button Color",
+	Callback = function(colorName)
+		local chosen = type(colorName) == "table" and colorName[1] or colorName
+		if chosen then
+			Settings.HubAccentColor = chosen
+			ApplyHubColors()
+			if Settings.HubPolishEnabled then
+				SetHubPolish(true)
+			end
+		end
+	end
+})
+
+LunaAddDropdown(MenuGroup, {
+	Values = { "Default", "Red", "Green", "Blue", "Yellow", "Cyan", "Purple", "Pink", "White", "Rainbow" },
+	Default = 1,
+	Multi = false,
+	Text = "Hub Background Color",
+	Callback = function(colorName)
+		local chosen = type(colorName) == "table" and colorName[1] or colorName
+		if chosen then
+			Settings.HubBackgroundColor = chosen
+			ApplyHubColors()
+		end
+	end
+})
+
+LunaAddButton(MenuGroup, "Unload UI", function()
+	UnloadScriptFeatures()
+	ClearHubPolish()
+	for plr in pairs(ESPObjects) do RemoveESPVisuals(plr) end
+	RemoveFOVCircle()
+	pcall(function() if LockHubGui then LockHubGui:Destroy() end end)
+	pcall(function() BoomboxSound:Destroy() end)
+	pcall(function() UISoundFolder:Destroy() end)
+	pcall(function()
+		if typeof(Library.Unload) == "function" then
+			Library:Unload()
+		elseif typeof(Window.Destroy) == "function" then
+			Window:Destroy()
+		else
+			local gui = GetHubRootGui(true)
+			if gui then gui:Destroy() end
+		end
+	end)
+end)
+
+if not CanUseScriptFeatures() then
+	UnloadScriptFeatures()
+	SyncLockHubState()
+	RefreshAllUpInfoUI()
+	SendHubNotification("Combat & ESP", "THE SCRIPT HAVE BEEN LOCKED BY THE DEVELOPER")
+else
+	SyncLockHubState()
+	RefreshAllUpInfoUI()
+end
+
+task.defer(function()
+	GetHubRootGui(true)
+	LastHubVisibleState = true
+	PlayUISound(OpenHubSound)
+end)
